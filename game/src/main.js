@@ -1,11 +1,11 @@
-// Boot and the one loop: input is read every frame, the world advances
-// in fixed 1/60 s steps (several in a slow frame, none in a fast one),
-// and the renderer paints what is there. The game moves between four
-// screens: title, play, paused and game over.
+// Boot plus the one loop: input is sampled each frame, the world
+// moves forward in fixed 1/60 s steps (several in a slow frame, none
+// in a fast one), and the renderer paints whatever is there. The game
+// wanders between four screens: title, play, paused and game over.
 //
-// ?seed=N fixes the hollow's layout. ?shot=start|day|night|dawn (with
+// ?seed=N pins the hollow's layout. ?shot=start|day|night|dawn (with
 // &seed=N) stages that scene instead of running the loop, paints it
-// twice and sets window.__shotReady for a screenshot.
+// twice over, and raises window.__shotReady for a screenshot.
 import { BEST_KEY, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_BUILD, EVENT_GATHER, EVENT_HOWL, EVENT_HURT, EVENT_OVER, EVENT_SLEEP, EVENT_STEW, EVENT_WOLF_DOWN } from './world.js';
@@ -14,13 +14,14 @@ import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE }
 import { stageShot } from './shots.js';
 import { playBuild, playChime, playChop, playCook, playEat, playHowl, playHurt, playPickup, playWolfDown, unlockAudio } from './audio.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
+// The longest frame the loop catches up on; a longer stall (a hidden
+// tab, say) is dropped rather than replayed.
 const MAX_CATCHUP = 0.25;
 
-const query = new URLSearchParams(window.location.search);
-const shotName = query.get('shot');
-const seedText = Number.parseInt(query.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedText) ? seedText : Math.floor(Math.random() * 4294967296);
+const params = new URLSearchParams(window.location.search);
+const shotName = params.get('shot');
+const seedRaw = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedRaw) ? seedRaw : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
 const statusLine = document.getElementById('status');
@@ -29,7 +30,8 @@ const renderer = createRenderer(canvas);
 
 function loadBest() {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    const stored = window.localStorage.getItem(BEST_KEY) ?? '0';
+    return Number.parseInt(stored, 10) || 0;
   } catch {
     return 0;
   }
@@ -39,7 +41,8 @@ function storeBest(value) {
   try {
     window.localStorage.setItem(BEST_KEY, String(value));
   } catch {
-    // Storage can be off (private windows): the best run then lasts this visit only.
+    // Storage can be switched off (private windows): the best run then
+    // only lasts for this visit.
   }
 }
 
@@ -50,8 +53,11 @@ function playStagedShot(name) {
   function paint() {
     renderer.draw(world, scene.screen, scene.best);
     painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+    if (painted < 2) {
+      requestAnimationFrame(paint);
+    } else {
+      window.__shotReady = true;
+    }
   }
   requestAnimationFrame(paint);
 }
@@ -63,7 +69,6 @@ function playLiveGame() {
   let accumulator = 0;
   let last = performance.now();
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
   function announce(message) {
     statusLine.textContent = message;
   }
@@ -81,7 +86,8 @@ function playLiveGame() {
       best = world.state.day;
       storeBest(best);
     }
-    announce(`The hollow claims you. You survived ${world.state.day} days. Best ${best}.`);
+    const days = world.state.day;
+    announce(`The hollow claims you. You survived ${days} days. Best ${best}.`);
   }
 
   function reactToEvents(events) {
@@ -91,24 +97,37 @@ function playLiveGame() {
     }
     if (events & EVENT_HURT) {
       playHurt();
-      announce(`A wolf bit you. Health ${Math.round(world.state.player.health)}.`);
+      const health = Math.round(world.state.player.health);
+      announce(`A wolf bit you. Health ${health}.`);
     }
-    if (events & EVENT_WOLF_DOWN) playWolfDown();
-    if (events & EVENT_BUILD) playBuild();
-    if (events & EVENT_STEW) playCook();
-    if (events & EVENT_SLEEP) playChime();
-    if (events & EVENT_HOWL) playHowl();
+    if (events & EVENT_WOLF_DOWN) {
+      playWolfDown();
+    }
+    if (events & EVENT_BUILD) {
+      playBuild();
+    }
+    if (events & EVENT_STEW) {
+      playCook();
+    }
+    if (events & EVENT_SLEEP) {
+      playChime();
+    }
+    if (events & EVENT_HOWL) {
+      playHowl();
+    }
   }
 
   function reactToInput() {
     const actions = input.takeActions();
     unlockAudio();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) {
+    const onTitleOrOver = screen === SCREEN_TITLE || screen === SCREEN_OVER;
+    if (actions & ACTION_CONFIRM && onTitleOrOver) {
       beginRun();
       return;
     }
     if (screen !== SCREEN_PLAY) {
-      if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
+      const resumeKeys = actions & (ACTION_PAUSE | ACTION_CONFIRM);
+      if (resumeKeys && screen === SCREEN_PAUSED) {
         screen = SCREEN_PLAY;
         announce('Playing.');
       }
@@ -120,40 +139,58 @@ function playLiveGame() {
       return;
     }
     if (actions & ACTION_EAT) {
-      if (world.eatBerry()) playEat();
+      const ate = world.eatBerry();
+      if (ate) {
+        playEat();
+      }
     }
-    if (actions & ACTION_USE) reactToEvents(world.useNearby());
-    if (actions & ACTION_BUILD_FIRE) reactToEvents(world.build('campfire'));
-    if (actions & ACTION_BUILD_SHELTER) reactToEvents(world.build('shelter'));
-    if (actions & ACTION_BUILD_TORCH) reactToEvents(world.build('torch'));
+    if (actions & ACTION_USE) {
+      reactToEvents(world.useNearby());
+    }
+    if (actions & ACTION_BUILD_FIRE) {
+      reactToEvents(world.build('campfire'));
+    }
+    if (actions & ACTION_BUILD_SHELTER) {
+      reactToEvents(world.build('shelter'));
+    }
+    if (actions & ACTION_BUILD_TORCH) {
+      reactToEvents(world.build('torch'));
+    }
   }
 
   function aimDirection() {
-    const mouse = input.mouse();
-    if (!mouse.moved) return null;
-    const point = renderer.screenToWorld(mouse.x, mouse.y);
-    const player = world.state.player;
-    return Math.atan2(point.y - player.y, point.x - player.x);
+    const pointer = input.mouse();
+    if (!pointer.moved) {
+      return null;
+    }
+    const point = renderer.screenToWorld(pointer.x, pointer.y);
+    const hero = world.state.player;
+    return Math.atan2(point.y - hero.y, point.x - hero.x);
   }
 
   function advance() {
     if (screen === SCREEN_TITLE) {
-      // The title screen's backdrop: the hollow idles, harmlessly.
       world.step(STEP, [0, 0], null, false, false, true);
       return;
     }
-    const swing = input.takeSwing() || input.takeClick();
-    const events = world.step(STEP, input.direction(), aimDirection(), swing, input.isGatherHeld(), false);
+    const swung = input.takeSwing() || input.takeClick();
+    const direction = input.direction();
+    const gathering = input.isGatherHeld();
+    const events = world.step(STEP, direction, aimDirection(), swung, gathering, false);
     reactToEvents(events);
-    if (events & EVENT_OVER) finishRun();
+    if (events & EVENT_OVER) {
+      finishRun();
+    }
   }
 
   function tick(now) {
     requestAnimationFrame(tick);
-    accumulator += Math.min((now - last) / 1000, MAX_CATCHUP);
+    const frameSeconds = (now - last) / 1000;
+    accumulator += Math.min(frameSeconds, MAX_CATCHUP);
     last = now;
     reactToInput();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
+    const running = screen === SCREEN_TITLE || screen === SCREEN_PLAY;
+    if (running) {
       while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
         advance();
         accumulator -= STEP;
@@ -165,9 +202,9 @@ function playLiveGame() {
     renderer.draw(world, screen, best);
   }
 
-  // Leaving the tab pauses a running game rather than letting wolves hunt unseen.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
+    const hiddenMidGame = document.hidden && screen === SCREEN_PLAY;
+    if (hiddenMidGame) {
       screen = SCREEN_PAUSED;
       announce('Paused.');
     }
@@ -175,12 +212,17 @@ function playLiveGame() {
 
   canvas.addEventListener('mousedown', () => {
     unlockAudio();
-    if (screen === SCREEN_TITLE || screen === SCREEN_OVER) beginRun();
+    if (screen === SCREEN_TITLE || screen === SCREEN_OVER) {
+      beginRun();
+    }
   });
 
   announce('Ember Hollow. Press Enter or click to begin.');
   requestAnimationFrame(tick);
 }
 
-if (shotName) playStagedShot(shotName);
-else playLiveGame();
+if (shotName) {
+  playStagedShot(shotName);
+} else {
+  playLiveGame();
+}

@@ -1,117 +1,128 @@
-// All sound is synthesised with the Web Audio API — short oscillator
-// blips and filtered noise, no audio files at all. The mixer is created
-// lazily on the first user gesture (browsers block audio before one),
-// and every effect is a no-op until then, so the title screen stays
-// silent no matter how often it is painted.
-let sharedContext = null;
-let sharedMaster = null;
+// Every sound is cooked up live with the Web Audio API — short
+// oscillator notes and filtered noise, with no audio files anywhere.
+// The mixer only comes into being on the first user gesture, because
+// browsers keep audio locked until then, and each effect simply does
+// nothing until that moment, so the title screen stays quiet however
+// often it is painted.
+let audioContext = null;
+let masterGain = null;
 
-function getContext() {
-  if (sharedContext !== null) return sharedContext;
-  try {
-    const Context = window.AudioContext ?? window.webkitAudioContext;
-    if (Context === undefined) return null;
-    sharedContext = new Context();
-    sharedMaster = sharedContext.createGain();
-    sharedMaster.gain.value = 0.22;
-    sharedMaster.connect(sharedContext.destination);
-  } catch {
-    sharedContext = null;
+function getAudioContext() {
+  if (audioContext !== null) {
+    return audioContext;
   }
-  return sharedContext;
+  try {
+    const ContextClass = window.AudioContext ?? window.webkitAudioContext;
+    if (ContextClass === undefined) {
+      return null;
+    }
+    audioContext = new ContextClass();
+    masterGain = audioContext.createGain();
+    masterGain.gain.value = 0.22;
+    masterGain.connect(audioContext.destination);
+  } catch {
+    audioContext = null;
+  }
+  return audioContext;
 }
 
-/** Call from the first key or click so later effects have a context. */
+// Call this from the first key or click so later effects have a mixer
+// waiting for them.
 export function unlockAudio() {
-  const context = getContext();
+  const context = getAudioContext();
   if (context !== null && context.state === 'suspended') {
     context.resume().catch(() => {});
   }
 }
 
-// One oscillator note that fades out, optionally sliding in pitch.
-function blip(startFrequency, seconds, wave, slideTo) {
-  const context = getContext();
-  if (context === null || sharedMaster === null) return;
+// A single oscillator note that dies away, optionally gliding in pitch.
+function tone(startHz, lengthSeconds, wave, slideHz) {
+  const context = getAudioContext();
+  if (context === null || masterGain === null) {
+    return;
+  }
   const now = context.currentTime;
   const voice = context.createOscillator();
   const envelope = context.createGain();
   voice.type = wave;
-  voice.frequency.setValueAtTime(startFrequency, now);
-  if (slideTo !== undefined) {
-    voice.frequency.exponentialRampToValueAtTime(slideTo, now + seconds);
+  voice.frequency.setValueAtTime(startHz, now);
+  if (slideHz !== undefined) {
+    voice.frequency.exponentialRampToValueAtTime(slideHz, now + lengthSeconds);
   }
   envelope.gain.setValueAtTime(0.9, now);
-  envelope.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  envelope.gain.exponentialRampToValueAtTime(0.001, now + lengthSeconds);
   voice.connect(envelope);
-  envelope.connect(sharedMaster);
+  envelope.connect(masterGain);
   voice.start(now);
-  voice.stop(now + seconds + 0.02);
+  voice.stop(now + lengthSeconds + 0.02);
 }
 
-// A burst of white noise through a low-pass filter, fading as it goes.
-function hiss(seconds, cutoffFrequency) {
-  const context = getContext();
-  if (context === null || sharedMaster === null) return;
-  const sampleCount = Math.max(1, Math.floor(context.sampleRate * seconds));
+// A puff of white noise through a low-pass filter, fading as it goes.
+function noiseBurst(lengthSeconds, cutoffHz) {
+  const context = getAudioContext();
+  if (context === null || masterGain === null) {
+    return;
+  }
+  const sampleCount = Math.max(1, Math.floor(context.sampleRate * lengthSeconds));
   const buffer = context.createBuffer(1, sampleCount, context.sampleRate);
   const samples = buffer.getChannelData(0);
-  for (let index = 0; index < sampleCount; index += 1) {
-    samples[index] = (Math.random() * 2 - 1) * (1 - index / sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    const fade = 1 - i / sampleCount;
+    samples[i] = (Math.random() * 2 - 1) * fade;
   }
   const source = context.createBufferSource();
   source.buffer = buffer;
   const filter = context.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.value = cutoffFrequency;
+  filter.frequency.value = cutoffHz;
   const level = context.createGain();
   level.gain.value = 0.8;
   source.connect(filter);
   filter.connect(level);
-  level.connect(sharedMaster);
+  level.connect(masterGain);
   source.start();
 }
 
 export function playChop() {
-  hiss(0.09, 900);
-  blip(140, 0.08, 'triangle', 70);
+  noiseBurst(0.09, 900);
+  tone(140, 0.08, 'triangle', 70);
 }
 
 export function playPickup() {
-  blip(660, 0.09, 'sine', 990);
+  tone(660, 0.09, 'sine', 990);
 }
 
 export function playEat() {
-  blip(300, 0.07, 'square', 180);
-  blip(420, 0.06, 'square', 240);
+  tone(300, 0.07, 'square', 180);
+  tone(420, 0.06, 'square', 240);
 }
 
 export function playHurt() {
-  blip(220, 0.22, 'sawtooth', 90);
-  hiss(0.15, 500);
+  tone(220, 0.22, 'sawtooth', 90);
+  noiseBurst(0.15, 500);
 }
 
 export function playBuild() {
-  blip(180, 0.12, 'triangle', 120);
-  hiss(0.12, 700);
-  blip(520, 0.1, 'sine', 780);
+  tone(180, 0.12, 'triangle', 120);
+  noiseBurst(0.12, 700);
+  tone(520, 0.1, 'sine', 780);
 }
 
 export function playHowl() {
-  blip(480, 0.7, 'sine', 760);
-  blip(490, 0.7, 'sine', 740);
+  tone(480, 0.7, 'sine', 760);
+  tone(490, 0.7, 'sine', 740);
 }
 
 export function playChime() {
-  blip(523, 0.35, 'sine');
-  blip(784, 0.45, 'sine');
+  tone(523, 0.35, 'sine');
+  tone(784, 0.45, 'sine');
 }
 
 export function playCook() {
-  hiss(0.3, 1400);
-  blip(880, 0.15, 'sine', 1320);
+  noiseBurst(0.3, 1400);
+  tone(880, 0.15, 'sine', 1320);
 }
 
 export function playWolfDown() {
-  blip(160, 0.3, 'sawtooth', 60);
+  tone(160, 0.3, 'sawtooth', 60);
 }

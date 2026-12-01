@@ -1,8 +1,9 @@
-// Keyboard and mouse, read as one small state bag. Movement keys are
-// held down; action keys (eat, use, build, pause, confirm) are edges —
-// takeActions() hands each one out once and clears it, so holding a key
-// down never fires it twice. The mouse gives a screen position, and a
-// click is a swing aimed at that point.
+// Keyboard plus mouse, folded into one small state bundle. Movement
+// keys are held; the action keys (eat, use, build, pause, confirm) are
+// edges — takeActions() gives each one out a single time and then
+// clears it, so holding a key can never fire the same action twice.
+// The mouse supplies a screen position, and a click is a swing aimed
+// at that spot.
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_EAT = 4;
@@ -12,8 +13,8 @@ export const ACTION_BUILD_FIRE = 32;
 export const ACTION_BUILD_SHELTER = 64;
 export const ACTION_BUILD_TORCH = 128;
 
-// Which key fires which one-shot action. Space doubles as confirm so the
-// title screen can be started from either hand.
+// Which key triggers which one-shot action. Space doubles as confirm,
+// so the title screen starts from either hand.
 const KEY_ACTIONS = {
   Enter: ACTION_CONFIRM,
   Space: ACTION_CONFIRM,
@@ -26,7 +27,8 @@ const KEY_ACTIONS = {
   Digit3: ACTION_BUILD_TORCH,
 };
 
-// Held movement keys, each as an [x, y] step; WASD and arrows agree.
+// Held movement keys, each carrying an [x, y] step; WASD and the arrow
+// keys agree with each other.
 const MOVE_KEYS = {
   KeyW: [0, -1],
   ArrowUp: [0, -1],
@@ -39,99 +41,107 @@ const MOVE_KEYS = {
 };
 
 export function createInput(canvas) {
-  const pressedKeys = new Set();
-  let pendingBits = 0;
-  let pointerX = 0;
-  let pointerY = 0;
-  let pointerSeen = false;
-  let clickPending = false;
-  let swingPending = false;
+  const heldKeys = new Set();
+  let queuedBits = 0;
+  let cursorX = 0;
+  let cursorY = 0;
+  let cursorSeen = false;
+  let clickWaiting = false;
+  let swingWaiting = false;
 
-  function handleKeyDown(event) {
-    // A held key repeats keydown events; only the first one counts.
+  function onKeyDown(event) {
     if (event.repeat) return;
-    pressedKeys.add(event.code);
+    heldKeys.add(event.code);
     const action = KEY_ACTIONS[event.code];
     if (action !== undefined) {
-      pendingBits |= action;
+      queuedBits |= action;
       event.preventDefault();
     }
-    if (MOVE_KEYS[event.code] !== undefined) event.preventDefault();
+    if (MOVE_KEYS[event.code] !== undefined) {
+      event.preventDefault();
+    }
   }
 
-  function handleKeyUp(event) {
-    pressedKeys.delete(event.code);
+  function onKeyUp(event) {
+    heldKeys.delete(event.code);
   }
 
-  function trackPointer(event) {
-    const rect = canvas.getBoundingClientRect();
-    pointerX = event.clientX - rect.left;
-    pointerY = event.clientY - rect.top;
-    pointerSeen = true;
+  function followPointer(event) {
+    const box = canvas.getBoundingClientRect();
+    cursorX = event.clientX - box.left;
+    cursorY = event.clientY - box.top;
+    cursorSeen = true;
   }
 
-  function handleMouseDown(event) {
-    trackPointer(event);
-    clickPending = true;
-    swingPending = true;
+  function onMouseDown(event) {
+    followPointer(event);
+    clickWaiting = true;
+    swingWaiting = true;
     event.preventDefault();
   }
 
-  function handleBlur() {
-    // Losing the window must not leave a phantom key held down.
-    pressedKeys.clear();
+  function onBlur() {
+    heldKeys.clear();
   }
 
-  window.addEventListener('keydown', handleKeyDown);
-  window.addEventListener('keyup', handleKeyUp);
-  window.addEventListener('blur', handleBlur);
-  canvas.addEventListener('mousemove', trackPointer);
-  canvas.addEventListener('mousedown', handleMouseDown);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  canvas.addEventListener('mousemove', followPointer);
+  canvas.addEventListener('mousedown', onMouseDown);
 
-  /** Held movement as a normalised [x, y] pair, or [0, 0] when idle. */
   function direction() {
     let dx = 0;
     let dy = 0;
-    for (const code of pressedKeys) {
+    for (const code of heldKeys) {
       const step = MOVE_KEYS[code];
-      if (step === undefined) continue;
+      if (step === undefined) {
+        continue;
+      }
       dx += step[0];
       dy += step[1];
     }
-    if (dx === 0 && dy === 0) return [0, 0];
+    if (dx === 0 && dy === 0) {
+      return [0, 0];
+    }
     const length = Math.hypot(dx, dy);
-    return [dx / length, dy / length];
+    const nx = dx / length;
+    const ny = dy / length;
+    return [nx, ny];
   }
 
-  /** The action bits queued since the last call, then cleared. */
   function takeActions() {
-    const actions = pendingBits;
-    pendingBits = 0;
+    const actions = queuedBits;
+    queuedBits = 0;
     return actions;
   }
 
-  /** True once after a click, until read. */
   function takeClick() {
-    const clicked = clickPending;
-    clickPending = false;
+    const clicked = clickWaiting;
+    clickWaiting = false;
     return clicked;
   }
 
-  /** True once after a swing was queued, until read. */
   function takeSwing() {
-    const queued = swingPending;
-    swingPending = false;
+    const queued = swingWaiting;
+    swingWaiting = false;
     return queued;
   }
 
-  /** True while the gather key (E) is held down. */
   function isGatherHeld() {
-    return pressedKeys.has('KeyE');
+    return heldKeys.has('KeyE');
   }
 
   function mouse() {
-    return { x: pointerX, y: pointerY, moved: pointerSeen };
+    return { x: cursorX, y: cursorY, moved: cursorSeen };
   }
 
-  return { direction, takeActions, takeClick, takeSwing, isGatherHeld, mouse };
+  return {
+    direction,
+    takeActions,
+    takeClick,
+    takeSwing,
+    isGatherHeld,
+    mouse,
+  };
 }

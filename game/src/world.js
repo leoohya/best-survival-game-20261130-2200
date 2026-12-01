@@ -1,12 +1,14 @@
-// Ember Hollow's rules and state, with no drawing and no browser in it: the
-// wanderer, the hollow's trees, rocks, bushes and mushrooms, the wolves that
-// hunt after dark, campfires and shelters, hunger, warmth and the day-night
-// cycle. step() advances one fixed step and returns what happened as bit
-// flags, so the caller can play sounds and announce without the world
-// knowing about screens. Nothing here allocates after createWorld returns.
+// Ember Hollow's rules and state, with no drawing and no browser in
+// it: the wanderer, the hollow's trees, rocks, bushes and mushrooms, the
+// wolves that hunt after dark, campfires and shelters, hunger, warmth
+// and the day-night cycle. step() advances one fixed step and returns
+// what happened as bit flags, so the caller can play sounds and announce
+// without the world knowing about screens. Nothing here allocates after
+// createWorld returns.
 import { BUILD, BUILD_COST, GATHER, PLAYER, SCORE, WOLF, WORLD } from './config.js';
 import { randomInt } from './random.js';
 
+// What one step can report, as bits that combine with |.
 export const EVENT_HURT = 1;
 export const EVENT_GATHER = 2;
 export const EVENT_WOLF_DOWN = 4;
@@ -17,20 +19,23 @@ export const EVENT_STEW = 64;
 export const EVENT_SLEEP = 128;
 export const EVENT_HOWL = 256;
 
+// The kinds of thing that can be harvested.
 export const KIND_TREE = 'tree';
 export const KIND_ROCK = 'rock';
 export const KIND_BUSH = 'bush';
 export const KIND_GRASS = 'grass';
 export const KIND_SHROOM = 'shroom';
 
-const RESOURCE_COUNT = { tree: 40, rock: 22, bush: 20, grass: 34, shroom: 16 };
-const SPAWN_CLEAR = 170;
+// How many of each resource the hollow starts with.
+const COUNTS_BY_KIND = { tree: 40, rock: 22, bush: 20, grass: 34, shroom: 16 };
+// Nothing spawns this close to the wanderer's starting point.
+const SPAWN_CLEARANCE = 170;
 
-function distance(ax, ay, bx, by) {
+function gapBetween(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
 }
 
-function clampToWorld(value, min, max) {
+function clampInside(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
@@ -79,24 +84,28 @@ export function createWorld(random) {
     over: false,
   };
 
+  // Show a toast line for a few seconds.
   function say(text) {
     state.message = text;
     state.messageTimer = 3.2;
   }
 
-  function scatterResources() {
+  // Scatter the harvestable resources and the decoration, keeping the
+  // centre clear so the wanderer never starts inside a tree.
+  function scatter() {
     resources.length = 0;
-    const kinds = Object.keys(RESOURCE_COUNT);
+    const kinds = Object.keys(COUNTS_BY_KIND);
     for (const kind of kinds) {
-      for (let index = 0; index < RESOURCE_COUNT[kind]; index += 1) {
+      for (let index = 0; index < COUNTS_BY_KIND[kind]; index += 1) {
         let x = 0;
         let y = 0;
         for (let tries = 0; tries < 12; tries += 1) {
           x = 60 + random() * (WORLD.width - 120);
           y = 60 + random() * (WORLD.height - 120);
-          if (distance(x, y, WORLD.width / 2, WORLD.height / 2) > SPAWN_CLEAR) break;
+          if (gapBetween(x, y, WORLD.width / 2, WORLD.height / 2) > SPAWN_CLEARANCE) break;
         }
-        resources.push({ kind, x, y, amount: kind === KIND_TREE || kind === KIND_ROCK ? 3 : 2, sway: random() * Math.PI * 2 });
+        const amount = kind === KIND_TREE || kind === KIND_ROCK ? 3 : 2;
+        resources.push({ kind, x, y, amount, sway: random() * Math.PI * 2 });
       }
     }
     decor.length = 0;
@@ -112,6 +121,7 @@ export function createWorld(random) {
     decor.push({ kind: 'pond', x: WORLD.width * 0.2, y: WORLD.height * 0.78, hue: 0, radius: 110 });
   }
 
+  // Back to the first morning: fresh wanderer, empty pack, fresh hollow.
   function reset() {
     player.x = WORLD.width / 2;
     player.y = WORLD.height / 2;
@@ -143,7 +153,7 @@ export function createWorld(random) {
     state.messageTimer = 0;
     state.wolfTimer = 6;
     state.over = false;
-    scatterResources();
+    scatter();
   }
 
   /** 1 in full daylight, 0 in deep night, easing through dusk and dawn. */
@@ -159,12 +169,15 @@ export function createWorld(random) {
     return state.time >= WORLD.nightAt && state.time < WORLD.dawnAt;
   }
 
-  function nearestFire() {
+  // The nearest structure of a kind, and how far away it is; the
+  // distance is Infinity when there is none, so callers can compare
+  // without a null check on the distance itself.
+  function closestOfKind(kind) {
     let best = null;
     let bestDistance = Infinity;
     for (const structure of structures) {
-      if (structure.kind !== 'campfire') continue;
-      const d = distance(player.x, player.y, structure.x, structure.y);
+      if (structure.kind !== kind) continue;
+      const d = gapBetween(player.x, player.y, structure.x, structure.y);
       if (d < bestDistance) {
         bestDistance = d;
         best = structure;
@@ -173,25 +186,19 @@ export function createWorld(random) {
     return { structure: best, distance: bestDistance };
   }
 
+  function nearestFire() {
+    return closestOfKind('campfire');
+  }
+
   function nearestShelter() {
-    let best = null;
-    let bestDistance = Infinity;
-    for (const structure of structures) {
-      if (structure.kind !== 'shelter') continue;
-      const d = distance(player.x, player.y, structure.x, structure.y);
-      if (d < bestDistance) {
-        bestDistance = d;
-        best = structure;
-      }
-    }
-    return { structure: best, distance: bestDistance };
+    return closestOfKind('shelter');
   }
 
   function nearestResource() {
     let best = null;
     let bestDistance = Infinity;
     for (const resource of resources) {
-      const d = distance(player.x, player.y, resource.x, resource.y);
+      const d = gapBetween(player.x, player.y, resource.x, resource.y);
       if (d < bestDistance) {
         bestDistance = d;
         best = resource;
@@ -200,7 +207,7 @@ export function createWorld(random) {
     return { resource: best, distance: bestDistance };
   }
 
-  function harvestYield(resource) {
+  function yieldOf(resource) {
     if (resource.kind === KIND_TREE) return { wood: GATHER.treeWood };
     if (resource.kind === KIND_ROCK) return { stone: GATHER.rockStone };
     if (resource.kind === KIND_BUSH) return { berry: GATHER.bushBerries };
@@ -209,7 +216,7 @@ export function createWorld(random) {
   }
 
   function collect(resource) {
-    const gain = harvestYield(resource);
+    const gain = yieldOf(resource);
     for (const key of Object.keys(gain)) inventory[key] += gain[key];
     state.gathered += 1;
     state.score += SCORE.perGather;
@@ -217,6 +224,8 @@ export function createWorld(random) {
     if (resource.amount <= 0) resources.splice(resources.indexOf(resource), 1);
   }
 
+  // A swing in the direction `angle`: any wolf inside reach and inside
+  // the arc takes a hit, and one driven off leaves a fiber pelt behind.
   function swingAt(angle) {
     if (player.swinging > 0) return 0;
     player.swinging = PLAYER.swingSeconds;
@@ -225,7 +234,7 @@ export function createWorld(random) {
     let events = 0;
     for (const wolf of wolves) {
       if (!wolf.active) continue;
-      const d = distance(player.x, player.y, wolf.x, wolf.y);
+      const d = gapBetween(player.x, player.y, wolf.x, wolf.y);
       if (d > PLAYER.reach + WOLF.radius) continue;
       const toWolf = Math.atan2(wolf.y - player.y, wolf.x - player.x);
       let diff = Math.abs(toWolf - angle);
@@ -288,12 +297,13 @@ export function createWorld(random) {
       return EVENT_BUILD;
     }
     const angle = player.facing;
-    const placeX = clampToWorld(player.x + Math.cos(angle) * 64, 40, WORLD.width - 40);
-    const placeY = clampToWorld(player.y + Math.sin(angle) * 64, 40, WORLD.height - 40);
+    const placeX = clampInside(player.x + Math.cos(angle) * 64, 40, WORLD.width - 40);
+    const placeY = clampInside(player.y + Math.sin(angle) * 64, 40, WORLD.height - 40);
     structures.push({ kind, x: placeX, y: placeY, lit: true, flame: random() * Math.PI * 2 });
     state.built += 1;
     state.score += SCORE.perBuild;
-    say(kind === 'campfire' ? 'Campfire built — warmth, light, and a place to cook (F).' : 'Shelter built — sleep through the night here (F).');
+    if (kind === 'campfire') say('Campfire built — warmth, light, and a place to cook (F).');
+    else say('Shelter built — sleep through the night here (F).');
     return EVENT_BUILD;
   }
 
@@ -309,7 +319,7 @@ export function createWorld(random) {
       for (const wolf of wolves) wolf.active = false;
       state.nightsSlept += 1;
       state.score += SCORE.perDay;
-      sproutDawn();
+      sproutAtDawn();
       say(`Dawn of day ${state.day}. Slept well — health +30.`);
       return EVENT_SLEEP | EVENT_DAY;
     }
@@ -336,27 +346,30 @@ export function createWorld(random) {
     return 0;
   }
 
-  function sproutDawn() {
+  // A new morning brings a few fresh resources into the hollow.
+  function sproutAtDawn() {
     const kinds = [KIND_TREE, KIND_BUSH, KIND_GRASS, KIND_SHROOM, KIND_ROCK];
     for (let index = 0; index < 6; index += 1) {
       const kind = kinds[randomInt(random, 0, kinds.length - 1)];
+      const amount = kind === KIND_TREE || kind === KIND_ROCK ? 3 : 2;
       resources.push({
         kind,
         x: 60 + random() * (WORLD.width - 120),
         y: 60 + random() * (WORLD.height - 120),
-        amount: kind === KIND_TREE || kind === KIND_ROCK ? 3 : 2,
+        amount,
         sway: random() * Math.PI * 2,
       });
     }
   }
 
-  function spawnWolf() {
+  // Wake one sleeping wolf at a random bearing from the wanderer.
+  function releaseWolf() {
     for (const wolf of wolves) {
       if (wolf.active) continue;
       const angle = random() * Math.PI * 2;
       const range = WOLF.smellRange * (0.7 + random() * 0.3);
-      wolf.x = clampToWorld(player.x + Math.cos(angle) * range, 40, WORLD.width - 40);
-      wolf.y = clampToWorld(player.y + Math.sin(angle) * range, 40, WORLD.height - 40);
+      wolf.x = clampInside(player.x + Math.cos(angle) * range, 40, WORLD.width - 40);
+      wolf.y = clampInside(player.y + Math.sin(angle) * range, 40, WORLD.height - 40);
       wolf.health = WOLF.health;
       wolf.biteTimer = 0;
       wolf.active = true;
@@ -365,24 +378,29 @@ export function createWorld(random) {
     return false;
   }
 
-  function stepWolves(dt, events) {
+  // One step of the pack: spawn on a timer at night, give up past the
+  // lose range, circle a campfire's edge instead of charging through it,
+  // and otherwise hunt the wanderer and bite when close.
+  function advanceWolves(dt, events) {
     if (isNight()) {
       state.wolfTimer -= dt;
       if (state.wolfTimer <= 0) {
-        if (spawnWolf()) events |= EVENT_HOWL;
+        if (releaseWolf()) events |= EVENT_HOWL;
         state.wolfTimer = 9 + random() * 7;
       }
     }
     for (const wolf of wolves) {
       if (!wolf.active) continue;
       wolf.phase += dt * 6;
-      const d = distance(player.x, player.y, wolf.x, wolf.y);
+      const d = gapBetween(player.x, player.y, wolf.x, wolf.y);
       if (d > WOLF.loseRange) {
         wolf.active = false;
         continue;
       }
       const fire = nearestFire();
-      const fireDistance = fire.structure === null ? Infinity : distance(wolf.x, wolf.y, fire.structure.x, fire.structure.y);
+      const fireDistance = fire.structure === null
+        ? Infinity
+        : gapBetween(wolf.x, wolf.y, fire.structure.x, fire.structure.y);
       if (fireDistance < BUILD.campfire.warmth * 0.75 && d > PLAYER.reach + 40) {
         // Wolves circle the firelight's edge instead of charging through it.
         const angle = Math.atan2(wolf.y - fire.structure.y, wolf.x - fire.structure.x) + dt * 0.5;
@@ -396,8 +414,8 @@ export function createWorld(random) {
         const speed = WOLF.speed * (isNight() ? 1 : 0.8);
         wolf.x += Math.cos(angle) * speed * dt;
         wolf.y += Math.sin(angle) * speed * dt;
-        wolf.x = clampToWorld(wolf.x, 30, WORLD.width - 30);
-        wolf.y = clampToWorld(wolf.y, 30, WORLD.height - 30);
+        wolf.x = clampInside(wolf.x, 30, WORLD.width - 30);
+        wolf.y = clampInside(wolf.y, 30, WORLD.height - 30);
         if (wolf.biteTimer > 0) wolf.biteTimer -= dt;
         if (d < PLAYER.radius + WOLF.radius + 6 && wolf.biteTimer <= 0 && player.hurtCooldown <= 0) {
           player.health -= WOLF.bite;
@@ -416,10 +434,10 @@ export function createWorld(random) {
   }
 
   /**
-   * One fixed step. `move` is a normalised [x, y] pair, `aimAngle` where the
-   * player looks, `swing` starts a swing, `gatherHeld` holds E to harvest.
-   * With `harmless` set (the title screen's backdrop) nothing can hurt the
-   * player and nothing scores.
+   * One fixed step. `move` is a normalised [x, y] pair, `aimAngle` where
+   * the player looks, `swing` starts a swing, `gatherHeld` holds E to
+   * harvest. With `harmless` set (the title screen's backdrop) nothing
+   * can hurt the player and nothing scores.
    */
   function step(dt, move, aimAngle, swing, gatherHeld, harmless) {
     let events = 0;
@@ -430,7 +448,7 @@ export function createWorld(random) {
       state.time -= 1;
       state.day += 1;
       state.score += SCORE.perDay;
-      sproutDawn();
+      sproutAtDawn();
       events |= EVENT_DAY;
       if (!harmless) say(`Day ${state.day} dawns. The hollow stirs.`);
     }
@@ -438,8 +456,8 @@ export function createWorld(random) {
     if (player.swinging > 0) player.swinging -= dt;
     if (player.hurtCooldown > 0) player.hurtCooldown -= dt;
 
-    player.x = clampToWorld(player.x + move[0] * PLAYER.speed * dt, 30, WORLD.width - 30);
-    player.y = clampToWorld(player.y + move[1] * PLAYER.speed * dt, 30, WORLD.height - 30);
+    player.x = clampInside(player.x + move[0] * PLAYER.speed * dt, 30, WORLD.width - 30);
+    player.y = clampInside(player.y + move[1] * PLAYER.speed * dt, 30, WORLD.height - 30);
     if (aimAngle !== null) player.facing = aimAngle;
     else if (move[0] !== 0 || move[1] !== 0) player.facing = Math.atan2(move[1], move[0]);
 
@@ -494,7 +512,7 @@ export function createWorld(random) {
           player.health = Math.min(PLAYER.maxHealth, player.health + PLAYER.firesideHeal * dt);
         }
       }
-      events = stepWolves(dt, events);
+      events = advanceWolves(dt, events);
     }
     return events;
   }

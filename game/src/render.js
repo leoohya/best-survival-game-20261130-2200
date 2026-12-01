@@ -1,8 +1,9 @@
 // Everything the eye sees: the hollow's ground, ponds and plants, the
-// wanderer and the wolves, campfires and shelters, the night darkening with
-// warm light pooling around every flame, and the HUD — health, hunger and
-// warmth, the day dial, the inventory and the build menu — all in the same
-// hand-drawn palette. Screens: title, play, paused, game over.
+// wanderer and the wolves, campfires and shelters, the night darkening
+// with warm light pooling around every flame, and the HUD — health,
+// hunger and warmth, the day dial, the inventory and the build menu —
+// all in the same hand-drawn palette. Screens: title, play, paused,
+// game over.
 import { BUILD, PLAYER, WORLD } from './config.js';
 
 export const SCREEN_TITLE = 'title';
@@ -12,7 +13,8 @@ export const SCREEN_OVER = 'over';
 
 const FONT = '"Trebuchet MS", "Segoe UI", sans-serif';
 
-function barColor(fraction, good, warn) {
+// A meter's fill: green while healthy, amber while low, red when dire.
+function meterColor(fraction, good, warn) {
   if (fraction > 0.5) return good;
   if (fraction > 0.25) return warn;
   return '#e5484d';
@@ -34,9 +36,13 @@ export function createRenderer(canvas) {
     canvas.height = Math.floor(viewHeight * scale);
   }
 
+  // The camera follows the wanderer, clamped so it never shows past the
+  // hollow's edge.
   function cameraFor(player) {
-    const x = Math.min(Math.max(player.x - viewWidth / 2, 0), Math.max(0, WORLD.width - viewWidth));
-    const y = Math.min(Math.max(player.y - viewHeight / 2, 0), Math.max(0, WORLD.height - viewHeight));
+    const maxX = Math.max(0, WORLD.width - viewWidth);
+    const maxY = Math.max(0, WORLD.height - viewHeight);
+    const x = Math.min(Math.max(player.x - viewWidth / 2, 0), maxX);
+    const y = Math.min(Math.max(player.y - viewHeight / 2, 0), maxY);
     lastCamera = { x, y };
     return lastCamera;
   }
@@ -46,10 +52,11 @@ export function createRenderer(canvas) {
     return { x: screenX + lastCamera.x, y: screenY + lastCamera.y };
   }
 
-  function drawGround(camera, daylightValue, elapsed) {
+  function paintGround(camera, daylightValue) {
     const dayGround = '#5d8a4a';
     const nightGround = '#1d2f33';
-    ctx.fillStyle = daylightValue > 0.5 ? dayGround : nightGround;
+    const ground = daylightValue > 0.5 ? dayGround : nightGround;
+    ctx.fillStyle = ground;
     ctx.fillRect(0, 0, viewWidth, viewHeight);
     // Soft mottling: big translucent patches so the grass is never flat.
     for (let gx = 0; gx < WORLD.width; gx += 260) {
@@ -65,21 +72,22 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = daylightValue > 0.5 ? '#2f5230' : '#0e1a20';
     ctx.lineWidth = 26;
     ctx.strokeRect(13 - camera.x, 13 - camera.y, WORLD.width - 26, WORLD.height - 26);
-    void elapsed;
   }
 
-  function drawPond(pond, camera) {
+  function paintPond(pond, camera) {
+    const x = pond.x - camera.x;
+    const y = pond.y - camera.y;
     ctx.fillStyle = '#3f7d8c';
     ctx.beginPath();
-    ctx.ellipse(pond.x - camera.x, pond.y - camera.y, pond.radius, pond.radius * 0.62, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, pond.radius, pond.radius * 0.62, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(180, 220, 230, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(pond.x - camera.x - pond.radius * 0.25, pond.y - camera.y - pond.radius * 0.18, pond.radius * 0.4, pond.radius * 0.16, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(x - pond.radius * 0.25, y - pond.radius * 0.18, pond.radius * 0.4, pond.radius * 0.16, -0.3, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  function drawResource(resource, camera, elapsed) {
+  function paintResource(resource, camera, elapsed) {
     const x = resource.x - camera.x;
     const y = resource.y - camera.y;
     if (x < -80 || y < -80 || x > viewWidth + 80 || y > viewHeight + 80) return;
@@ -150,14 +158,13 @@ export function createRenderer(canvas) {
       ctx.arc(x + 4, y - 12, 2, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Harvest progress ring while the player works on this one.
-    void elapsed;
   }
 
-  function drawStructure(structure, camera, elapsed) {
+  function paintStructure(structure, camera, elapsed) {
     const x = structure.x - camera.x;
     const y = structure.y - camera.y;
     if (structure.kind === 'campfire') {
+      // A ring of stones, crossed logs, and a flickering flame.
       ctx.fillStyle = '#7d838a';
       for (let index = 0; index < 6; index += 1) {
         const angle = (index / 6) * Math.PI * 2;
@@ -187,6 +194,7 @@ export function createRenderer(canvas) {
       ctx.quadraticCurveTo(x - 6, y - 2, x, y - 16 * flicker);
       ctx.fill();
     } else {
+      // A lean-to: a thatched triangle with a dark doorway.
       ctx.fillStyle = '#a9804f';
       ctx.beginPath();
       ctx.moveTo(x - 34, y + 16);
@@ -210,12 +218,13 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawWolf(wolf, camera, elapsed) {
+  function paintWolf(wolf, camera) {
     const x = wolf.x - camera.x;
     const y = wolf.y - camera.y;
     if (x < -60 || y < -60 || x > viewWidth + 60 || y > viewHeight + 60) return;
     const bob = Math.sin(wolf.phase) * 2;
     ctx.fillStyle = '#5c6470';
+    // Body, then head, ear and tail.
     ctx.beginPath();
     ctx.ellipse(x, y + bob, 24, 13, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -234,14 +243,14 @@ export function createRenderer(canvas) {
     ctx.moveTo(x - 22, y + bob);
     ctx.quadraticCurveTo(x - 32, y - 8 + bob, x - 28, y - 14 + bob);
     ctx.stroke();
+    // One amber eye, catching the light.
     ctx.fillStyle = '#ffd23e';
     ctx.beginPath();
     ctx.arc(x + 23, y - 8 + bob, 2.4, 0, Math.PI * 2);
     ctx.fill();
-    void elapsed;
   }
 
-  function drawPlayer(player, camera, elapsed) {
+  function paintPlayer(player, camera, elapsed) {
     const x = player.x - camera.x;
     const y = player.y - camera.y;
     const hurtFlash = player.hurtCooldown > 0.55;
@@ -253,7 +262,7 @@ export function createRenderer(canvas) {
       ctx.arc(x, y, PLAYER.reach - 18, player.swingAngle - 0.9, player.swingAngle + 0.9);
       ctx.stroke();
     }
-    // Harvest ring.
+    // Harvest progress ring while the player works on this one.
     if (player.harvestTarget !== null && player.harvestProgress > 0) {
       ctx.strokeStyle = '#ffe9a8';
       ctx.lineWidth = 4;
@@ -261,8 +270,9 @@ export function createRenderer(canvas) {
       ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + (player.harvestProgress / 0.9) * Math.PI * 2);
       ctx.stroke();
     }
-    const cloak = hurtFlash && Math.floor(elapsed * 12) % 2 === 0 ? '#c94f43' : '#3f6d8e';
-    ctx.fillStyle = cloak;
+    // The cloak flashes red while the hurt grace is fresh.
+    const flashing = hurtFlash && Math.floor(elapsed * 12) % 2 === 0;
+    ctx.fillStyle = flashing ? '#c94f43' : '#3f6d8e';
     ctx.beginPath();
     ctx.moveTo(x, y - 22);
     ctx.quadraticCurveTo(x + 15, y - 6, x + 12, y + 14);
@@ -277,7 +287,7 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(x + Math.cos(player.facing) * 3, y - 12 + Math.sin(player.facing) * 3, 5.5, 0, Math.PI * 2);
     ctx.fill();
-    // Lantern in hand.
+    // Lantern in hand, swinging a little ahead of the wanderer.
     const lanternX = x + Math.cos(player.facing) * 18;
     const lanternY = y + 6 + Math.sin(player.facing) * 8;
     ctx.strokeStyle = '#8a6d2f';
@@ -292,7 +302,8 @@ export function createRenderer(canvas) {
     ctx.fill();
   }
 
-  function drawNightLight(world, camera, daylightValue) {
+  // The dark, then warm pools of light cut out of it around every flame.
+  function paintNightGlow(world, camera, daylightValue) {
     const darkness = (1 - daylightValue) * 0.66;
     if (darkness <= 0.01) return;
     ctx.fillStyle = `rgba(7, 11, 38, ${darkness})`;
@@ -308,17 +319,20 @@ export function createRenderer(canvas) {
       ctx.fill();
     };
     for (const structure of world.state.structures) {
-      if (structure.kind === 'campfire') glow(structure.x - camera.x, structure.y - camera.y, BUILD.campfire.light, 0.5);
+      if (structure.kind === 'campfire') {
+        glow(structure.x - camera.x, structure.y - camera.y, BUILD.campfire.light, 0.5);
+      }
     }
     const player = world.state.player;
-    glow(player.x - camera.x, player.y - camera.y, player.hasTorch ? BUILD.torch.light + 60 : 110, 0.34);
+    const lightRadius = player.hasTorch ? BUILD.torch.light + 60 : 110;
+    glow(player.x - camera.x, player.y - camera.y, lightRadius, 0.34);
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  function drawMeter(label, fraction, x, y, width) {
+  function paintMeter(label, fraction, x, y, width) {
     ctx.fillStyle = 'rgba(10, 16, 20, 0.55)';
     ctx.fillRect(x, y, width, 20);
-    ctx.fillStyle = barColor(fraction, '#69b455', '#e0a13c');
+    ctx.fillStyle = meterColor(fraction, '#69b455', '#e0a13c');
     ctx.fillRect(x + 2, y + 2, Math.max(0, (width - 4) * fraction), 16);
     ctx.fillStyle = '#f5ead2';
     ctx.font = `bold 12px ${FONT}`;
@@ -330,16 +344,16 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'left';
   }
 
-  function drawHud(world, screen) {
+  function paintHud(world, screen) {
     const state = world.state;
     const player = state.player;
     const daylightValue = world.daylight();
     ctx.textBaseline = 'alphabetic';
     // Top-left vitals.
-    drawMeter('HEALTH', player.health / PLAYER.maxHealth, 16, 14, 210);
-    drawMeter('HUNGER', player.hunger / PLAYER.maxHunger, 16, 40, 210);
-    drawMeter('WARMTH', player.warmth / PLAYER.maxWarmth, 16, 66, 210);
-    // Top-centre day dial.
+    paintMeter('HEALTH', player.health / PLAYER.maxHealth, 16, 14, 210);
+    paintMeter('HUNGER', player.hunger / PLAYER.maxHunger, 16, 40, 210);
+    paintMeter('WARMTH', player.warmth / PLAYER.maxWarmth, 16, 66, 210);
+    // Top-centre day dial, with a sun or moon marker riding its rim.
     const dialX = viewWidth / 2;
     const dialY = 34;
     ctx.fillStyle = 'rgba(10, 16, 20, 0.55)';
@@ -364,15 +378,19 @@ export function createRenderer(canvas) {
     const phase = world.isNight() ? 'NIGHT' : daylightValue < 0.75 ? 'DUSK' : 'DAY';
     ctx.fillText(`DAY ${state.day}`, dialX, dialY + 48);
     ctx.font = `13px ${FONT}`;
-    ctx.fillText(`${phase}   •   Score ${state.score}   •   Best ${Math.max(0, state.bestDays ?? 0)} days`, dialX, dialY + 66);
+    const bestDays = Math.max(0, state.bestDays ?? 0);
+    ctx.fillText(`${phase}   •   Score ${state.score}   •   Best ${bestDays} days`, dialX, dialY + 66);
     ctx.textAlign = 'left';
-    // Objective line.
+    // Objective line, changing with the hour and the day.
     ctx.fillStyle = 'rgba(10, 16, 20, 0.45)';
-    const objective = state.day === 1 && state.built === 0
-      ? 'Gather wood + stone (hold E) — build a campfire (1) before dark'
-      : world.isNight()
-        ? 'Night: stay by the fire — wolves hunt in the dark'
-        : 'Gather, craft, cook at the fire (F) — survive the night';
+    let objective;
+    if (state.day === 1 && state.built === 0) {
+      objective = 'Gather wood + stone (hold E) — build a campfire (1) before dark';
+    } else if (world.isNight()) {
+      objective = 'Night: stay by the fire — wolves hunt in the dark';
+    } else {
+      objective = 'Gather, craft, cook at the fire (F) — survive the night';
+    }
     ctx.font = `13px ${FONT}`;
     const objectiveWidth = ctx.measureText(objective).width;
     ctx.fillRect(dialX - objectiveWidth / 2 - 10, dialY + 76, objectiveWidth + 20, 22);
@@ -405,18 +423,21 @@ export function createRenderer(canvas) {
     });
     ctx.font = `12px ${FONT}`;
     ctx.fillStyle = '#ffe9a8';
-    ctx.fillText(player.hasTorch ? 'Torch lit' : 'Torch (key 3): 2 wood + 1 fiber', barX + 8, barY + 38);
+    const torchLine = player.hasTorch ? 'Torch lit' : 'Torch (key 3): 2 wood + 1 fiber';
+    ctx.fillText(torchLine, barX + 8, barY + 38);
     // Build menu, bottom-right.
+    const menuX = viewWidth - 268;
+    const menuY = viewHeight - 118;
     ctx.fillStyle = 'rgba(10, 16, 20, 0.6)';
-    ctx.fillRect(viewWidth - 268, viewHeight - 118, 252, 104);
+    ctx.fillRect(menuX, menuY, 252, 104);
     ctx.fillStyle = '#f5ead2';
     ctx.font = `bold 13px ${FONT}`;
-    ctx.fillText('BUILD', viewWidth - 256, viewHeight - 100);
+    ctx.fillText('BUILD', menuX + 12, menuY + 18);
     ctx.font = `12px ${FONT}`;
-    ctx.fillText('1 Campfire — 5 wood, 3 stone', viewWidth - 256, viewHeight - 80);
-    ctx.fillText('2 Shelter — 8 wood, 4 fiber', viewWidth - 256, viewHeight - 62);
-    ctx.fillText('3 Torch — 2 wood, 1 fiber', viewWidth - 256, viewHeight - 44);
-    ctx.fillText('E gather • Q eat berry • F use / cook', viewWidth - 256, viewHeight - 26);
+    ctx.fillText('1 Campfire — 5 wood, 3 stone', menuX + 12, menuY + 38);
+    ctx.fillText('2 Shelter — 8 wood, 4 fiber', menuX + 12, menuY + 56);
+    ctx.fillText('3 Torch — 2 wood, 1 fiber', menuX + 12, menuY + 74);
+    ctx.fillText('E gather • Q eat berry • F use / cook', menuX + 12, menuY + 92);
     // Toast message.
     if (state.messageTimer > 0 && state.message !== '') {
       ctx.font = `bold 14px ${FONT}`;
@@ -441,23 +462,25 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawTitle(world, best) {
+  function paintTitle(world, best) {
     const state = world.state;
     ctx.fillStyle = 'rgba(7, 11, 20, 0.45)';
     ctx.fillRect(0, 0, viewWidth, viewHeight);
     ctx.fillStyle = '#ffe9a8';
     ctx.font = `bold 58px ${FONT}`;
     ctx.textAlign = 'center';
-    ctx.fillText('EMBER HOLLOW', viewWidth / 2, viewHeight * 0.3);
+    const titleY = viewHeight * 0.3;
+    ctx.fillText('EMBER HOLLOW', viewWidth / 2, titleY);
     ctx.fillStyle = '#f5ead2';
     ctx.font = `italic 20px ${FONT}`;
-    ctx.fillText('A survival tale in one hollow — gather by day, fear the dark', viewWidth / 2, viewHeight * 0.3 + 34);
+    ctx.fillText('A survival tale in one hollow — gather by day, fear the dark', viewWidth / 2, titleY + 34);
     ctx.font = `15px ${FONT}`;
+    const bestWord = best === 1 ? ' day' : ' days';
     const lines = [
       'WASD / arrows — walk    •    Mouse — aim & swing    •    Hold E — gather wood, stone, berries',
       '1 campfire   •   2 shelter   •   3 torch      Q eat a berry      F cook a stew / sleep at the shelter',
       'Hunger drains. Night is cold, and wolves hunt. A campfire gives light, warmth and a place to cook.',
-      'Survive as many days as you can. Your best so far: ' + best + (best === 1 ? ' day' : ' days') + '.',
+      'Survive as many days as you can. Your best so far: ' + best + bestWord + '.',
     ];
     lines.forEach((line, index) => {
       ctx.fillText(line, viewWidth / 2, viewHeight * 0.46 + index * 26);
@@ -471,7 +494,7 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'left';
   }
 
-  function drawOver(world, best) {
+  function paintGameOver(world, best) {
     const state = world.state;
     ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
     ctx.fillRect(0, 0, viewWidth, viewHeight);
@@ -480,10 +503,13 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'center';
     ctx.fillText('THE HOLLOW CLAIMS YOU', viewWidth / 2, viewHeight * 0.34);
     ctx.font = `19px ${FONT}`;
+    const bestRun = Math.max(best, state.day);
+    const dayWord = state.day === 1 ? 'day' : 'days';
+    const bestWord = bestRun === 1 ? 'day' : 'days';
     const lines = [
-      `You survived ${state.day} ${state.day === 1 ? 'day' : 'days'} — score ${state.score}.`,
+      `You survived ${state.day} ${dayWord} — score ${state.score}.`,
       `Gathered ${state.gathered} times, built ${state.built} things, drove off ${state.wolvesBeaten} wolves, cooked ${state.stewsCooked} stews.`,
-      `Best run: ${Math.max(best, state.day)} ${Math.max(best, state.day) === 1 ? 'day' : 'days'}.`,
+      `Best run: ${bestRun} ${bestWord}.`,
       'Press Enter to wander the hollow again.',
     ];
     lines.forEach((line, index) => {
@@ -499,9 +525,9 @@ export function createRenderer(canvas) {
     const camera = cameraFor(state.player);
     const daylightValue = world.daylight();
     const elapsed = state.elapsed;
-    drawGround(camera, daylightValue, elapsed);
+    paintGround(camera, daylightValue);
     for (const pond of state.decor) {
-      if (pond.kind === 'pond') drawPond(pond, camera);
+      if (pond.kind === 'pond') paintPond(pond, camera);
     }
     for (const item of state.decor) {
       if (item.kind === 'pond') continue;
@@ -524,24 +550,29 @@ export function createRenderer(canvas) {
         ctx.stroke();
       }
     }
+    // Everything that stands in the hollow, painted back to front.
     const drawables = [];
-    for (const resource of state.resources) drawables.push({ y: resource.y, draw: () => drawResource(resource, camera, elapsed) });
-    for (const structure of state.structures) drawables.push({ y: structure.y, draw: () => drawStructure(structure, camera, elapsed) });
-    for (const wolf of state.wolves) {
-      if (wolf.active) drawables.push({ y: wolf.y, draw: () => drawWolf(wolf, camera, elapsed) });
+    for (const resource of state.resources) {
+      drawables.push({ y: resource.y, draw: () => paintResource(resource, camera, elapsed) });
     }
-    drawables.push({ y: state.player.y, draw: () => drawPlayer(state.player, camera, elapsed) });
+    for (const structure of state.structures) {
+      drawables.push({ y: structure.y, draw: () => paintStructure(structure, camera, elapsed) });
+    }
+    for (const wolf of state.wolves) {
+      if (wolf.active) drawables.push({ y: wolf.y, draw: () => paintWolf(wolf, camera) });
+    }
+    drawables.push({ y: state.player.y, draw: () => paintPlayer(state.player, camera, elapsed) });
     drawables.sort((a, b) => a.y - b.y);
     for (const item of drawables) item.draw();
-    drawNightLight(world, camera, daylightValue);
+    paintNightGlow(world, camera, daylightValue);
     if (screen === SCREEN_TITLE) {
-      drawHud(world, screen);
-      drawTitle(world, best);
+      paintHud(world, screen);
+      paintTitle(world, best);
     } else if (screen === SCREEN_OVER) {
-      drawHud(world, screen);
-      drawOver(world, best);
+      paintHud(world, screen);
+      paintGameOver(world, best);
     } else {
-      drawHud(world, screen);
+      paintHud(world, screen);
     }
   }
 

@@ -1,0 +1,549 @@
+// Everything the eye sees: the hollow's ground, ponds and plants, the
+// wanderer and the wolves, campfires and shelters, the night darkening with
+// warm light pooling around every flame, and the HUD — health, hunger and
+// warmth, the day dial, the inventory and the build menu — all in the same
+// hand-drawn palette. Screens: title, play, paused, game over.
+import { BUILD, PLAYER, WORLD } from './config.js';
+
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_PAUSED = 'paused';
+export const SCREEN_OVER = 'over';
+
+const FONT = '"Trebuchet MS", "Segoe UI", sans-serif';
+
+function barColor(fraction, good, warn) {
+  if (fraction > 0.5) return good;
+  if (fraction > 0.25) return warn;
+  return '#e5484d';
+}
+
+export function createRenderer(canvas) {
+  const ctx = canvas.getContext('2d');
+  let viewWidth = 0;
+  let viewHeight = 0;
+  let scale = 1;
+  let lastCamera = { x: 0, y: 0 };
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    scale = Math.min(window.devicePixelRatio || 1, 2);
+    viewWidth = Math.max(320, rect.width);
+    viewHeight = Math.max(240, rect.height);
+    canvas.width = Math.floor(viewWidth * scale);
+    canvas.height = Math.floor(viewHeight * scale);
+  }
+
+  function cameraFor(player) {
+    const x = Math.min(Math.max(player.x - viewWidth / 2, 0), Math.max(0, WORLD.width - viewWidth));
+    const y = Math.min(Math.max(player.y - viewHeight / 2, 0), Math.max(0, WORLD.height - viewHeight));
+    lastCamera = { x, y };
+    return lastCamera;
+  }
+
+  /** Convert a point on the screen (CSS pixels) to a point in the world. */
+  function screenToWorld(screenX, screenY) {
+    return { x: screenX + lastCamera.x, y: screenY + lastCamera.y };
+  }
+
+  function drawGround(camera, daylightValue, elapsed) {
+    const dayGround = '#5d8a4a';
+    const nightGround = '#1d2f33';
+    ctx.fillStyle = daylightValue > 0.5 ? dayGround : nightGround;
+    ctx.fillRect(0, 0, viewWidth, viewHeight);
+    // Soft mottling: big translucent patches so the grass is never flat.
+    for (let gx = 0; gx < WORLD.width; gx += 260) {
+      for (let gy = 0; gy < WORLD.height; gy += 260) {
+        const shade = ((gx * 7 + gy * 13) % 5) / 5;
+        ctx.fillStyle = daylightValue > 0.5
+          ? `rgba(70, 110, 52, ${0.12 + shade * 0.12})`
+          : `rgba(10, 18, 26, ${0.15 + shade * 0.1})`;
+        ctx.fillRect(gx - camera.x, gy - camera.y, 260, 260);
+      }
+    }
+    // World edge: the hollow is ringed by dark pines.
+    ctx.strokeStyle = daylightValue > 0.5 ? '#2f5230' : '#0e1a20';
+    ctx.lineWidth = 26;
+    ctx.strokeRect(13 - camera.x, 13 - camera.y, WORLD.width - 26, WORLD.height - 26);
+    void elapsed;
+  }
+
+  function drawPond(pond, camera) {
+    ctx.fillStyle = '#3f7d8c';
+    ctx.beginPath();
+    ctx.ellipse(pond.x - camera.x, pond.y - camera.y, pond.radius, pond.radius * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(180, 220, 230, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(pond.x - camera.x - pond.radius * 0.25, pond.y - camera.y - pond.radius * 0.18, pond.radius * 0.4, pond.radius * 0.16, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawResource(resource, camera, elapsed) {
+    const x = resource.x - camera.x;
+    const y = resource.y - camera.y;
+    if (x < -80 || y < -80 || x > viewWidth + 80 || y > viewHeight + 80) return;
+    const sway = Math.sin(elapsed * 1.2 + resource.sway) * 3;
+    if (resource.kind === 'tree') {
+      ctx.fillStyle = '#6b4a2f';
+      ctx.fillRect(x - 5, y - 6, 10, 34);
+      ctx.fillStyle = '#2e6b34';
+      ctx.beginPath();
+      ctx.arc(x + sway, y - 26, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3a7d40';
+      ctx.beginPath();
+      ctx.arc(x + sway - 12, y - 14, 20, 0, Math.PI * 2);
+      ctx.arc(x + sway + 12, y - 14, 20, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (resource.kind === 'rock') {
+      ctx.fillStyle = '#8a8f96';
+      ctx.beginPath();
+      ctx.moveTo(x - 22, y + 10);
+      ctx.lineTo(x - 12, y - 14);
+      ctx.lineTo(x + 10, y - 16);
+      ctx.lineTo(x + 22, y + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#a9adb3';
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y - 14);
+      ctx.lineTo(x + 10, y - 16);
+      ctx.lineTo(x + 4, y - 2);
+      ctx.lineTo(x - 8, y - 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (resource.kind === 'bush') {
+      ctx.fillStyle = '#2f6b2f';
+      ctx.beginPath();
+      ctx.arc(x - 10, y, 14, 0, Math.PI * 2);
+      ctx.arc(x + 10, y, 14, 0, Math.PI * 2);
+      ctx.arc(x, y - 10, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d6455a';
+      for (let index = 0; index < resource.amount + 1; index += 1) {
+        ctx.beginPath();
+        ctx.arc(x - 12 + index * 9, y - 6 + (index % 2) * 8, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (resource.kind === 'grass') {
+      ctx.strokeStyle = '#c9b458';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 10, y + 8);
+      ctx.quadraticCurveTo(x - 12 + sway, y - 8, x - 8 + sway, y - 16);
+      ctx.moveTo(x, y + 8);
+      ctx.quadraticCurveTo(x + sway, y - 10, x + 2 + sway, y - 20);
+      ctx.moveTo(x + 10, y + 8);
+      ctx.quadraticCurveTo(x + 12 + sway, y - 8, x + 8 + sway, y - 15);
+      ctx.stroke();
+    } else if (resource.kind === 'shroom') {
+      ctx.fillStyle = '#e8dcc3';
+      ctx.fillRect(x - 4, y - 4, 8, 14);
+      ctx.fillStyle = '#c94f43';
+      ctx.beginPath();
+      ctx.arc(x, y - 4, 12, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#f5ead2';
+      ctx.beginPath();
+      ctx.arc(x - 5, y - 9, 2, 0, Math.PI * 2);
+      ctx.arc(x + 4, y - 12, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Harvest progress ring while the player works on this one.
+    void elapsed;
+  }
+
+  function drawStructure(structure, camera, elapsed) {
+    const x = structure.x - camera.x;
+    const y = structure.y - camera.y;
+    if (structure.kind === 'campfire') {
+      ctx.fillStyle = '#7d838a';
+      for (let index = 0; index < 6; index += 1) {
+        const angle = (index / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(angle) * 20, y + Math.sin(angle) * 14, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#5d3a22';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y - 4);
+      ctx.lineTo(x + 12, y + 4);
+      ctx.moveTo(x + 12, y - 4);
+      ctx.lineTo(x - 12, y + 4);
+      ctx.stroke();
+      const flicker = 1 + Math.sin(elapsed * 9 + structure.flame) * 0.18;
+      ctx.fillStyle = '#ff9d2e';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 26 * flicker);
+      ctx.quadraticCurveTo(x + 11, y - 6, x, y + 4);
+      ctx.quadraticCurveTo(x - 11, y - 6, x, y - 26 * flicker);
+      ctx.fill();
+      ctx.fillStyle = '#ffd23e';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 16 * flicker);
+      ctx.quadraticCurveTo(x + 6, y - 2, x, y + 4);
+      ctx.quadraticCurveTo(x - 6, y - 2, x, y - 16 * flicker);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#a9804f';
+      ctx.beginPath();
+      ctx.moveTo(x - 34, y + 16);
+      ctx.lineTo(x, y - 30);
+      ctx.lineTo(x + 34, y + 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#7a5a33';
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y + 16);
+      ctx.lineTo(x, y - 8);
+      ctx.lineTo(x + 12, y + 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#5d3a22';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 34, y + 16);
+      ctx.lineTo(x + 34, y + 16);
+      ctx.stroke();
+    }
+  }
+
+  function drawWolf(wolf, camera, elapsed) {
+    const x = wolf.x - camera.x;
+    const y = wolf.y - camera.y;
+    if (x < -60 || y < -60 || x > viewWidth + 60 || y > viewHeight + 60) return;
+    const bob = Math.sin(wolf.phase) * 2;
+    ctx.fillStyle = '#5c6470';
+    ctx.beginPath();
+    ctx.ellipse(x, y + bob, 24, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x + 20, y - 6 + bob, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x + 14, y - 15 + bob);
+    ctx.lineTo(x + 18, y - 24 + bob);
+    ctx.lineTo(x + 22, y - 14 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#5c6470';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(x - 22, y + bob);
+    ctx.quadraticCurveTo(x - 32, y - 8 + bob, x - 28, y - 14 + bob);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath();
+    ctx.arc(x + 23, y - 8 + bob, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    void elapsed;
+  }
+
+  function drawPlayer(player, camera, elapsed) {
+    const x = player.x - camera.x;
+    const y = player.y - camera.y;
+    const hurtFlash = player.hurtCooldown > 0.55;
+    // Swing arc.
+    if (player.swinging > 0) {
+      ctx.strokeStyle = 'rgba(255, 230, 160, 0.85)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(x, y, PLAYER.reach - 18, player.swingAngle - 0.9, player.swingAngle + 0.9);
+      ctx.stroke();
+    }
+    // Harvest ring.
+    if (player.harvestTarget !== null && player.harvestProgress > 0) {
+      ctx.strokeStyle = '#ffe9a8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + (player.harvestProgress / 0.9) * Math.PI * 2);
+      ctx.stroke();
+    }
+    const cloak = hurtFlash && Math.floor(elapsed * 12) % 2 === 0 ? '#c94f43' : '#3f6d8e';
+    ctx.fillStyle = cloak;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 22);
+    ctx.quadraticCurveTo(x + 15, y - 6, x + 12, y + 14);
+    ctx.lineTo(x - 12, y + 14);
+    ctx.quadraticCurveTo(x - 15, y - 6, x, y - 22);
+    ctx.fill();
+    ctx.fillStyle = '#2c4f68';
+    ctx.beginPath();
+    ctx.arc(x, y - 12, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f2d5a0';
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(player.facing) * 3, y - 12 + Math.sin(player.facing) * 3, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Lantern in hand.
+    const lanternX = x + Math.cos(player.facing) * 18;
+    const lanternY = y + 6 + Math.sin(player.facing) * 8;
+    ctx.strokeStyle = '#8a6d2f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + 2);
+    ctx.lineTo(lanternX, lanternY);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath();
+    ctx.arc(lanternX, lanternY, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawNightLight(world, camera, daylightValue) {
+    const darkness = (1 - daylightValue) * 0.66;
+    if (darkness <= 0.01) return;
+    ctx.fillStyle = `rgba(7, 11, 38, ${darkness})`;
+    ctx.fillRect(0, 0, viewWidth, viewHeight);
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = (x, y, radius, strength) => {
+      const gradient = ctx.createRadialGradient(x, y, 8, x, y, radius);
+      gradient.addColorStop(0, `rgba(255, 170, 60, ${strength})`);
+      gradient.addColorStop(1, 'rgba(255, 170, 60, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    for (const structure of world.state.structures) {
+      if (structure.kind === 'campfire') glow(structure.x - camera.x, structure.y - camera.y, BUILD.campfire.light, 0.5);
+    }
+    const player = world.state.player;
+    glow(player.x - camera.x, player.y - camera.y, player.hasTorch ? BUILD.torch.light + 60 : 110, 0.34);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawMeter(label, fraction, x, y, width) {
+    ctx.fillStyle = 'rgba(10, 16, 20, 0.55)';
+    ctx.fillRect(x, y, width, 20);
+    ctx.fillStyle = barColor(fraction, '#69b455', '#e0a13c');
+    ctx.fillRect(x + 2, y + 2, Math.max(0, (width - 4) * fraction), 16);
+    ctx.fillStyle = '#f5ead2';
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 8, y + 11);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(fraction * 100)}`, x + width - 8, y + 11);
+    ctx.textAlign = 'left';
+  }
+
+  function drawHud(world, screen) {
+    const state = world.state;
+    const player = state.player;
+    const daylightValue = world.daylight();
+    ctx.textBaseline = 'alphabetic';
+    // Top-left vitals.
+    drawMeter('HEALTH', player.health / PLAYER.maxHealth, 16, 14, 210);
+    drawMeter('HUNGER', player.hunger / PLAYER.maxHunger, 16, 40, 210);
+    drawMeter('WARMTH', player.warmth / PLAYER.maxWarmth, 16, 66, 210);
+    // Top-centre day dial.
+    const dialX = viewWidth / 2;
+    const dialY = 34;
+    ctx.fillStyle = 'rgba(10, 16, 20, 0.55)';
+    ctx.beginPath();
+    ctx.arc(dialX, dialY, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f5ead2';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(dialX, dialY, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    const dialAngle = -Math.PI / 2 + state.time * Math.PI * 2;
+    const markerX = dialX + Math.cos(dialAngle) * 19;
+    const markerY = dialY + Math.sin(dialAngle) * 19;
+    ctx.fillStyle = daylightValue > 0.4 ? '#ffd23e' : '#dfe8ff';
+    ctx.beginPath();
+    ctx.arc(markerX, markerY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f5ead2';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.textAlign = 'center';
+    const phase = world.isNight() ? 'NIGHT' : daylightValue < 0.75 ? 'DUSK' : 'DAY';
+    ctx.fillText(`DAY ${state.day}`, dialX, dialY + 48);
+    ctx.font = `13px ${FONT}`;
+    ctx.fillText(`${phase}   •   Score ${state.score}   •   Best ${Math.max(0, state.bestDays ?? 0)} days`, dialX, dialY + 66);
+    ctx.textAlign = 'left';
+    // Objective line.
+    ctx.fillStyle = 'rgba(10, 16, 20, 0.45)';
+    const objective = state.day === 1 && state.built === 0
+      ? 'Gather wood + stone (hold E) — build a campfire (1) before dark'
+      : world.isNight()
+        ? 'Night: stay by the fire — wolves hunt in the dark'
+        : 'Gather, craft, cook at the fire (F) — survive the night';
+    ctx.font = `13px ${FONT}`;
+    const objectiveWidth = ctx.measureText(objective).width;
+    ctx.fillRect(dialX - objectiveWidth / 2 - 10, dialY + 76, objectiveWidth + 20, 22);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.textAlign = 'center';
+    ctx.fillText(objective, dialX, dialY + 92);
+    ctx.textAlign = 'left';
+    // Bottom inventory bar.
+    const inv = state.inventory;
+    const slots = [
+      ['Wood', inv.wood, '#8a6d2f'],
+      ['Stone', inv.stone, '#8a8f96'],
+      ['Berry', inv.berry, '#d6455a'],
+      ['Fiber', inv.fiber, '#c9b458'],
+      ['Shroom', inv.shroom, '#c94f43'],
+    ];
+    const slotWidth = 92;
+    const barWidth = slots.length * slotWidth + 16;
+    const barX = (viewWidth - barWidth) / 2;
+    const barY = viewHeight - 58;
+    ctx.fillStyle = 'rgba(10, 16, 20, 0.6)';
+    ctx.fillRect(barX, barY, barWidth, 46);
+    slots.forEach(([name, count, color], index) => {
+      const slotX = barX + 8 + index * slotWidth;
+      ctx.fillStyle = color;
+      ctx.fillRect(slotX, barY + 8, 14, 14);
+      ctx.fillStyle = '#f5ead2';
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(`${name} ${count}`, slotX + 20, barY + 20);
+    });
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText(player.hasTorch ? 'Torch lit' : 'Torch (key 3): 2 wood + 1 fiber', barX + 8, barY + 38);
+    // Build menu, bottom-right.
+    ctx.fillStyle = 'rgba(10, 16, 20, 0.6)';
+    ctx.fillRect(viewWidth - 268, viewHeight - 118, 252, 104);
+    ctx.fillStyle = '#f5ead2';
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillText('BUILD', viewWidth - 256, viewHeight - 100);
+    ctx.font = `12px ${FONT}`;
+    ctx.fillText('1 Campfire — 5 wood, 3 stone', viewWidth - 256, viewHeight - 80);
+    ctx.fillText('2 Shelter — 8 wood, 4 fiber', viewWidth - 256, viewHeight - 62);
+    ctx.fillText('3 Torch — 2 wood, 1 fiber', viewWidth - 256, viewHeight - 44);
+    ctx.fillText('E gather • Q eat berry • F use / cook', viewWidth - 256, viewHeight - 26);
+    // Toast message.
+    if (state.messageTimer > 0 && state.message !== '') {
+      ctx.font = `bold 14px ${FONT}`;
+      const messageWidth = ctx.measureText(state.message).width;
+      ctx.fillStyle = 'rgba(10, 16, 20, 0.65)';
+      ctx.fillRect((viewWidth - messageWidth) / 2 - 12, viewHeight - 118, messageWidth + 24, 26);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.message, viewWidth / 2, viewHeight - 100);
+      ctx.textAlign = 'left';
+    }
+    if (screen === SCREEN_PAUSED) {
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.6)';
+      ctx.fillRect(0, 0, viewWidth, viewHeight);
+      ctx.fillStyle = '#f5ead2';
+      ctx.font = `bold 34px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('PAUSED', viewWidth / 2, viewHeight / 2);
+      ctx.font = `15px ${FONT}`;
+      ctx.fillText('Press P or Esc to carry on', viewWidth / 2, viewHeight / 2 + 30);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  function drawTitle(world, best) {
+    const state = world.state;
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.45)';
+    ctx.fillRect(0, 0, viewWidth, viewHeight);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = `bold 58px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('EMBER HOLLOW', viewWidth / 2, viewHeight * 0.3);
+    ctx.fillStyle = '#f5ead2';
+    ctx.font = `italic 20px ${FONT}`;
+    ctx.fillText('A survival tale in one hollow — gather by day, fear the dark', viewWidth / 2, viewHeight * 0.3 + 34);
+    ctx.font = `15px ${FONT}`;
+    const lines = [
+      'WASD / arrows — walk    •    Mouse — aim & swing    •    Hold E — gather wood, stone, berries',
+      '1 campfire   •   2 shelter   •   3 torch      Q eat a berry      F cook a stew / sleep at the shelter',
+      'Hunger drains. Night is cold, and wolves hunt. A campfire gives light, warmth and a place to cook.',
+      'Survive as many days as you can. Your best so far: ' + best + (best === 1 ? ' day' : ' days') + '.',
+    ];
+    lines.forEach((line, index) => {
+      ctx.fillText(line, viewWidth / 2, viewHeight * 0.46 + index * 26);
+    });
+    ctx.fillStyle = '#ffd23e';
+    ctx.font = `bold 22px ${FONT}`;
+    const pulse = 0.7 + Math.sin(state.elapsed * 3) * 0.3;
+    ctx.globalAlpha = pulse;
+    ctx.fillText('Press Enter or click to begin', viewWidth / 2, viewHeight * 0.46 + lines.length * 26 + 26);
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+  }
+
+  function drawOver(world, best) {
+    const state = world.state;
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
+    ctx.fillRect(0, 0, viewWidth, viewHeight);
+    ctx.fillStyle = '#f5ead2';
+    ctx.font = `bold 44px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('THE HOLLOW CLAIMS YOU', viewWidth / 2, viewHeight * 0.34);
+    ctx.font = `19px ${FONT}`;
+    const lines = [
+      `You survived ${state.day} ${state.day === 1 ? 'day' : 'days'} — score ${state.score}.`,
+      `Gathered ${state.gathered} times, built ${state.built} things, drove off ${state.wolvesBeaten} wolves, cooked ${state.stewsCooked} stews.`,
+      `Best run: ${Math.max(best, state.day)} ${Math.max(best, state.day) === 1 ? 'day' : 'days'}.`,
+      'Press Enter to wander the hollow again.',
+    ];
+    lines.forEach((line, index) => {
+      ctx.fillText(line, viewWidth / 2, viewHeight * 0.46 + index * 30);
+    });
+    ctx.textAlign = 'left';
+  }
+
+  function draw(world, screen, best) {
+    resize();
+    const state = world.state;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const camera = cameraFor(state.player);
+    const daylightValue = world.daylight();
+    const elapsed = state.elapsed;
+    drawGround(camera, daylightValue, elapsed);
+    for (const pond of state.decor) {
+      if (pond.kind === 'pond') drawPond(pond, camera);
+    }
+    for (const item of state.decor) {
+      if (item.kind === 'pond') continue;
+      const x = item.x - camera.x;
+      const y = item.y - camera.y;
+      if (x < -20 || y < -20 || x > viewWidth + 20 || y > viewHeight + 20) continue;
+      if (item.kind === 'flower') {
+        ctx.fillStyle = item.hue < 0.5 ? '#d67ba8' : '#e8e3c8';
+        ctx.beginPath();
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = daylightValue > 0.5 ? '#4a7a3a' : '#1d3230';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 3, y - 9);
+        ctx.moveTo(x + 3, y);
+        ctx.lineTo(x + 5, y - 8);
+        ctx.stroke();
+      }
+    }
+    const drawables = [];
+    for (const resource of state.resources) drawables.push({ y: resource.y, draw: () => drawResource(resource, camera, elapsed) });
+    for (const structure of state.structures) drawables.push({ y: structure.y, draw: () => drawStructure(structure, camera, elapsed) });
+    for (const wolf of state.wolves) {
+      if (wolf.active) drawables.push({ y: wolf.y, draw: () => drawWolf(wolf, camera, elapsed) });
+    }
+    drawables.push({ y: state.player.y, draw: () => drawPlayer(state.player, camera, elapsed) });
+    drawables.sort((a, b) => a.y - b.y);
+    for (const item of drawables) item.draw();
+    drawNightLight(world, camera, daylightValue);
+    if (screen === SCREEN_TITLE) {
+      drawHud(world, screen);
+      drawTitle(world, best);
+    } else if (screen === SCREEN_OVER) {
+      drawHud(world, screen);
+      drawOver(world, best);
+    } else {
+      drawHud(world, screen);
+    }
+  }
+
+  return { draw, resize, screenToWorld };
+}
